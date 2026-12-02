@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+/* Tokens do design "Gestão Circular" (protótipos do Stitch, II Unidade). */
+@theme inline {
+  --color-musgo: #1e5b45;
+  --color-musgo-escuro: #143d2e;
+  --color-folha: #5fa777;
+  --color-folha-clara: #e2f2e6;
+  --color-nevoa: #f4f6f3;
+  --color-papel: #ffffff;
+  --color-linha: #dce3dd;
+  --color-tinta: #17231d;
+  --color-cinza-musgo: #5c6b62;
+  --color-erro: #ba1a1a;
+  --color-erro-claro: #ffdad6;
+  --color-aviso: #8a5a00;
+  --color-aviso-claro: #fdf0d2;
+
+  --color-mat-papel: #2f6fb5;
+  --color-mat-plastico: #c8483f;
+  --color-mat-vidro: #2e8b57;
+  --color-mat-metal: #d9a21b;
+
+  --font-sans: var(--font-figtree);
+  --font-titulo: var(--font-bricolage);
+
+  --radius-controle: 10px;
+  --radius-cartao: 14px;
+}
+
+body {
+  background: var(--color-nevoa);
+  color: var(--color-tinta);
+  font-family: var(--font-figtree), system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-bricolage), system-ui, sans-serif;
+}
+
+/* Alvos de toque de no mínimo 48 px (RNF04 / guia de design). */
+@utility btn {
+  @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-controle px-4 font-semibold transition disabled:opacity-50;
+}
+@utility btn-primario {
+  @apply btn bg-musgo text-white hover:bg-musgo-escuro;
+}
+@utility btn-secundario {
+  @apply btn border border-linha bg-papel text-musgo hover:bg-folha-clara;
+}
+@utility btn-suave {
+  @apply btn bg-folha-clara text-musgo hover:bg-[#d3ebd9];
+}
+@utility cartao {
+  @apply rounded-cartao border border-linha bg-papel p-4;
+}
+@utility campo {
+  @apply min-h-12 w-full rounded-controle border border-linha bg-papel px-3 text-base outline-none focus:border-musgo focus:ring-2 focus:ring-musgo/20;
+}
+@utility rotulo {
+  @apply mb-1 block text-sm font-semibold;
+}
