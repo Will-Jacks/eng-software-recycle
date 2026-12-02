@@ -2,9 +2,10 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { solicitacoesDoGerador, usuarioAtual } from "@/lib/dados";
-import { PilulaMaterial, PilulaStatus, TURNO, dataBR } from "@/componentes/ui";
+import { Alerta, PilulaMaterial, PilulaStatus, TURNO, dataBR } from "@/componentes/ui";
 
-export default async function PaginaGerador() {
+export default async function PaginaGerador({ searchParams }: PageProps<"/gerador">) {
+  const { nova, gv } = await searchParams;
   const gerador = await usuarioAtual();
   if (!gerador || gerador.perfil !== "gerador") redirect("/");
   const solicitacoes = await solicitacoesDoGerador(gerador.id);
@@ -15,6 +16,16 @@ export default async function PaginaGerador() {
         <p className="text-sm text-cinza-musgo">{gerador.nome}</p>
         <h1 className="text-3xl font-bold">Minhas coletas</h1>
       </div>
+
+      {nova && (
+        // UC01 passo 7: número da solicitação gerada.
+        <div className="cartao space-y-2 border-musgo text-center">
+          <p className="text-sm text-cinza-musgo">Solicitação registrada</p>
+          <p className="font-titulo text-5xl font-bold text-musgo">nº {nova}</p>
+          <p className="text-sm">Status: Solicitada. A cooperativa vai agendar a coleta.</p>
+          {gv && <Alerta tipo="aviso">Grande volume: a cooperativa vai confirmar a viabilidade.</Alerta>}
+        </div>
+      )}
 
       <Link href="/gerador/solicitar" className="btn-primario w-full">
         Solicitar coleta →

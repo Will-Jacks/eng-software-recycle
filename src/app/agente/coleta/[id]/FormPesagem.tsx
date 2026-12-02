@@ -2,7 +2,7 @@
 // Formulário do UC05: pesos por material + rejeito → resumo com total → confirmado.
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { marcarNaoRealizada, registrarPesagem, type ResultadoPesagem } from "@/app/acoes";
+import { marcarNaoRealizada, registrarPesagem } from "@/app/acoes";
 import type { Material } from "@/lib/dados";
 import { salvarPendente } from "@/lib/offline";
 import { rejeitoValido, validarPesos } from "@/lib/regras";
@@ -32,10 +32,9 @@ export function FormPesagem({
   const [linhas, setLinhas] = useState<Linha[]>(solicitados.map((s) => ({ ...s, texto: "" })));
   const [rejeito, setRejeito] = useState("0");
   const [semInternet, setSemInternet] = useState(false);
-  const [etapa, setEtapa] = useState<"preencher" | "resumo" | "feito" | "guardado" | "nao-realizada">("preencher");
+  const [etapa, setEtapa] = useState<"preencher" | "resumo" | "guardado">("preencher");
   const [confirmou500, setConfirmou500] = useState(false);
   const [erros, setErros] = useState<string[]>([]);
-  const [resultado, setResultado] = useState<ResultadoPesagem | null>(null);
   const [motivo, setMotivo] = useState("");
   const [mostrarNaoRealizada, setMostrarNaoRealizada] = useState(false);
   const [enviando, iniciar] = useTransition();
@@ -70,10 +69,9 @@ export function FormPesagem({
       return;
     }
     iniciar(async () => {
+      // Se der certo, o Next renderiza a página de novo e ela mostra o resultado.
       const r = await registrarPesagem(dados);
-      setResultado(r);
-      if (r.ok) setEtapa("feito");
-      else {
+      if (!r.ok) {
         setErros(r.erros);
         setEtapa("preencher");
       }
@@ -83,38 +81,11 @@ export function FormPesagem({
   function naoRealizada() {
     iniciar(async () => {
       const r = await marcarNaoRealizada(coletaId, motivo);
-      if (r.ok) setEtapa("nao-realizada");
-      else setErros(r.erros);
+      if (!r.ok) setErros(r.erros);
     });
   }
 
-  // ---------------------------------------------------------- finais
-  if (etapa === "feito" && resultado?.ok) {
-    return (
-      <div className="space-y-4">
-        <Alerta tipo="ok">
-          <p className="font-semibold">Coleta realizada! Pesos registrados.</p>
-        </Alerta>
-        <div className="cartao space-y-2">
-          <h2 className="font-semibold">Lotes atualizados</h2>
-          {resultado.lotes.map((l) => (
-            <div key={l.numero} className="flex items-center justify-between text-sm">
-              <PilulaMaterial nome={l.material} extra={`lote ${l.numero}`} />
-              <span>
-                {kg(l.antes)} → <b>{kg(l.depois)}</b>
-                {l.status === "disponivel" && <span className="ml-1 font-semibold text-musgo">· disponível</span>}
-              </span>
-            </div>
-          ))}
-          <p className="text-xs text-cinza-musgo">
-            Rejeito de {kg(rejeitoKg)} somado ao total destinado ao aterro. O lote fica disponível para a indústria a
-            partir de 100 kg.
-          </p>
-        </div>
-        <Link href="/agente" className="btn-primario w-full">Voltar às coletas do dia</Link>
-      </div>
-    );
-  }
+  // ---------------------------------------------------------- guardado no aparelho (RN14)
   if (etapa === "guardado") {
     return (
       <div className="space-y-4">
@@ -122,14 +93,6 @@ export function FormPesagem({
           Sem internet: a pesagem ficou salva no aparelho como <b>pendente de envio</b>. Ela vale com o horário de
           agora e será enviada quando a conexão voltar.
         </Alerta>
-        <Link href="/agente" className="btn-primario w-full">Voltar às coletas do dia</Link>
-      </div>
-    );
-  }
-  if (etapa === "nao-realizada") {
-    return (
-      <div className="space-y-4">
-        <Alerta tipo="aviso">Coleta marcada como não realizada ({motivo}). Ela voltou para a agenda da cooperativa.</Alerta>
         <Link href="/agente" className="btn-primario w-full">Voltar às coletas do dia</Link>
       </div>
     );

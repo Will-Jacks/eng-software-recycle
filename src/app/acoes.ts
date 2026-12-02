@@ -1,18 +1,11 @@
 "use server";
 // Server Actions: funções que rodam no servidor e são chamadas pelos formulários.
 // Elas NUNCA confiam no navegador: repetem as validações de regras.ts antes de gravar.
+// Os dados ficam no mock (src/lib/mock.ts): lerEstado() → altera → salvarEstado().
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { db } from "@/lib/supabase";
-import {
-  COOKIE_USUARIO,
-  areasAtendidas,
-  enderecoDoGerador,
-  hoje,
-  materiais,
-  usuarioAtual,
-  verificar,
-} from "@/lib/dados";
+import { AREAS, ENDERECOS, MATERIAIS, apagarEstado, hoje, lerEstado, novoId, salvarEstado } from "@/lib/mock";
+import { COOKIE_USUARIO, usuarioAtual } from "@/lib/dados";
 import {
   STATUS,
   coletaRealizadaCompleta,
@@ -36,8 +29,9 @@ export async function selecionarUsuario(id: string) {
   revalidatePath("/", "layout");
 }
 
+/** Apaga os dados do navegador; na próxima leitura o seed é recriado com a data de hoje. */
 export async function reiniciarDemonstracao() {
-  verificar(await db().rpc("resetar_demo"));
+  await apagarEstado();
   (await cookies()).delete(COOKIE_USUARIO);
   revalidatePath("/", "layout");
 }
@@ -61,11 +55,10 @@ export async function solicitarColeta(dados: NovaSolicitacao): Promise<Resultado
   if (!gerador || gerador.perfil !== "gerador") {
     return { ok: false, erros: ["Escolha um gerador no seletor do topo da tela."] };
   }
+  const estado = await lerEstado();
 
   // RN02: só materiais cadastrados.
-  const aceitos = await materiais();
-  const idsAceitos = new Set(aceitos.map((m) => m.id));
-  if (dados.itens.some((i) => !idsAceitos.has(i.materialId))) {
+  if (dados.itens.some((i) => !MATERIAIS.some((m) => m.id === i.materialId))) {
     return { ok: false, erros: ["Esse material não é recolhido no piloto. Leve-o ao ecoponto municipal."] };
   }
 
@@ -75,94 +68,68 @@ export async function solicitarColeta(dados: NovaSolicitacao): Promise<Resultado
 
   // Passo 4: data a partir do próximo dia útil.
   if (!dataPreferidaValida(dados.dataPreferida, hoje())) {
-    erros.push(
-      `Escolha um dia útil a partir de ${formatarData(proximoDiaUtil(hoje()))}.`,
-    );
+    erros.push(`Escolha um dia útil a partir de ${formatarData(proximoDiaUtil(hoje()))}.`);
   }
   if (dados.turno !== "manha" && dados.turno !== "tarde") erros.push("Escolha o turno.");
 
   // RN01: endereço dentro da área atendida.
-  const areas = await areasAtendidas();
   const outro = dados.outroEndereco;
-  const enderecoCadastrado = await enderecoDoGerador(gerador.id);
-  const enderecoUsado = outro
-    ? { ...outro, municipio: "Natal", uf: "RN" }
-    : enderecoCadastrado;
-  if (!enderecoUsado) {
+  const cadastrado = ENDERECOS.find((e) => e.participante_id === gerador.id);
+  const usado = outro ? { ...outro, municipio: "Natal", uf: "RN" } : cadastrado;
+  if (!usado) {
     erros.push("Cadastre um endereço antes de solicitar coleta.");
-  } else if (!estaNaArea(enderecoUsado, areas)) {
-    erros.push(`Só atendemos o bairro ${areas.filter((a) => a.ativa).map((a) => a.bairro).join(", ")}. Verifique o endereço.`);
+  } else if (!estaNaArea(usado, AREAS)) {
+    erros.push(`Só atendemos o bairro ${AREAS.filter((a) => a.ativa).map((a) => a.bairro).join(", ")}. Verifique o endereço.`);
   }
   if (outro && (!outro.logradouro.trim() || !outro.numero.trim() || !outro.cep.trim())) {
     erros.push("Preencha rua, número e CEP do endereço.");
   }
 
   // RN04: no máximo 2 solicitações abertas.
-  const existentes = verificar(
-    await db().from("solicitacao_coleta").select("numero, status").eq("gerador_id", gerador.id),
-  ) as { numero: number; status: string }[];
-  if (!podeAbrirSolicitacao(existentes.map((s) => s.status))) {
+  const doGerador = estado.solicitacoes.filter((s) => s.gerador_id === gerador.id);
+  if (!podeAbrirSolicitacao(doGerador.map((s) => s.status))) {
     return {
       ok: false,
       erros: ["Você já tem 2 solicitações abertas. Aguarde a coleta de uma delas para pedir outra."],
-      abertas: existentes.filter((s) => estaAberta(s.status)),
+      abertas: doGerador.filter((s) => estaAberta(s.status)).map((s) => ({ numero: s.numero, status: s.status })),
     };
   }
 
   if (erros.length > 0) return { ok: false, erros };
 
-  // Fluxo alternativo "Outro endereço": grava o novo endereço do gerador.
-  let enderecoId = enderecoCadastrado?.id;
+  // Fluxo alternativo "Outro endereço": guarda o novo endereço.
+  let enderecoId = cadastrado!.id;
   if (outro) {
-    const area = verificar(
-      await db().from("area_atendida").select("id").ilike("bairro", outro.bairro.trim()).maybeSingle(),
-    ) as { id: string } | null;
-    const novo = verificar(
-      await db()
-        .from("endereco")
-        .insert({
-          participante_id: gerador.id,
-          logradouro: outro.logradouro.trim(),
-          numero: outro.numero.trim(),
-          cep: outro.cep.trim(),
-          bairro: outro.bairro.trim(),
-          municipio: "Natal",
-          uf: "RN",
-          area_id: area?.id ?? null,
-        })
-        .select("id")
-        .single(),
-    ) as { id: string };
-    enderecoId = novo.id;
+    enderecoId = novoId(estado, "e").id;
+    estado.enderecos.push({
+      id: enderecoId,
+      participante_id: gerador.id,
+      logradouro: outro.logradouro.trim(),
+      numero: outro.numero.trim(),
+      cep: outro.cep.trim(),
+      bairro: outro.bairro.trim(),
+      municipio: "Natal",
+      uf: "RN",
+    });
   }
 
-  const solicitacao = verificar(
-    await db()
-      .from("solicitacao_coleta")
-      .insert({
-        gerador_id: gerador.id,
-        endereco_id: enderecoId,
-        data_preferida: dados.dataPreferida,
-        turno: dados.turno,
-        status: STATUS.SOLICITADA,
-        grande_volume: sacos.grandeVolume,
-      })
-      .select("id, numero")
-      .single(),
-  ) as { id: string; numero: number };
-
-  verificar(
-    await db().from("item_solicitacao").insert(
-      dados.itens.map((i) => ({
-        solicitacao_id: solicitacao.id,
-        material_id: i.materialId,
-        quantidade_sacos: i.sacos,
-      })),
-    ),
-  );
-
-  revalidatePath("/", "layout");
-  return { ok: true, numero: solicitacao.numero, grandeVolume: sacos.grandeVolume };
+  const numero = Math.max(0, ...estado.solicitacoes.map((s) => s.numero)) + 1;
+  estado.solicitacoes.push({
+    id: novoId(estado, "s").id,
+    numero,
+    gerador_id: gerador.id,
+    endereco_id: enderecoId,
+    data_preferida: dados.dataPreferida,
+    turno: dados.turno,
+    status: STATUS.SOLICITADA,
+    grande_volume: sacos.grandeVolume,
+    itens: dados.itens.map((i) => ({ material_id: i.materialId, quantidade_sacos: i.sacos })),
+  });
+  await salvarEstado(estado);
+  // Sem revalidatePath aqui: recarregar a página agora trocaria a tela de
+  // confirmação (ex.: pelo aviso da RN04). As páginas são dinâmicas e
+  // buscam os dados novos quando o usuário navega.
+  return { ok: true, numero, grandeVolume: sacos.grandeVolume };
 }
 
 // ---------------------------------------------------------------- agendamento mínimo (UC03)
@@ -175,23 +142,33 @@ export async function agendarColeta(formData: FormData) {
   const data = String(formData.get("data"));
   if (!agenteId || !data) throw new Error("Escolha o agente e a data.");
 
-  // 1 solicitação → 0..1 coleta: se ela já teve coleta "Nao realizada", reaproveita a linha.
-  verificar(
-    await db().from("coleta").upsert(
-      {
-        solicitacao_id: solicitacaoId,
-        cooperativa_id: coop.id,
-        agente_id: agenteId,
-        data_agendada: data,
-        status: STATUS.AGENDADA,
-        motivo_nao_realizada: null,
-      },
-      { onConflict: "solicitacao_id" },
-    ),
-  );
-  verificar(
-    await db().from("solicitacao_coleta").update({ status: STATUS.AGENDADA }).eq("id", solicitacaoId),
-  );
+  const estado = await lerEstado();
+  const solicitacao = estado.solicitacoes.find((s) => s.id === solicitacaoId);
+  if (!solicitacao || solicitacao.status !== STATUS.SOLICITADA) return;
+
+  // 1 solicitação → 0..1 coleta: se ela já teve coleta "Nao realizada", reaproveita.
+  const existente = estado.coletas.find((c) => c.solicitacao_id === solicitacaoId);
+  if (existente) {
+    Object.assign(existente, {
+      agente_id: agenteId,
+      data_agendada: data,
+      status: STATUS.AGENDADA,
+      motivo_nao_realizada: null,
+    });
+  } else {
+    estado.coletas.push({
+      id: novoId(estado, "c").id,
+      solicitacao_id: solicitacaoId,
+      agente_id: agenteId,
+      data_agendada: data,
+      status: STATUS.AGENDADA,
+      rejeito_kg: null,
+      realizada_em: null,
+      motivo_nao_realizada: null,
+    });
+  }
+  solicitacao.status = STATUS.AGENDADA;
+  await salvarEstado(estado);
   revalidatePath("/", "layout");
 }
 
@@ -218,35 +195,27 @@ async function coletaDoAgente(coletaId: string) {
   if (!agente || agente.perfil !== "agente") {
     return { erro: "Escolha um agente de coleta no seletor do topo da tela." } as const;
   }
-  const coleta = verificar(
-    await db()
-      .from("coleta")
-      .select("id, agente_id, status, solicitacao_id, solicitacao:solicitacao_coleta(gerador_id)")
-      .eq("id", coletaId)
-      .maybeSingle(),
-  ) as unknown as {
-    id: string;
-    agente_id: string;
-    status: string;
-    solicitacao_id: string;
-    solicitacao: { gerador_id: string };
-  } | null;
+  const estado = await lerEstado();
+  const coleta = estado.coletas.find((c) => c.id === coletaId);
   if (!coleta || coleta.agente_id !== agente.id) {
     return { erro: "Essa coleta não está atribuída a você." } as const;
   }
   if (coleta.status !== STATUS.AGENDADA) {
     return { erro: `Essa coleta já está com status "${coleta.status}".` } as const;
   }
-  return { agente, coleta } as const;
+  const solicitacao = estado.solicitacoes.find((s) => s.id === coleta.solicitacao_id)!;
+  return { agente, estado, coleta, solicitacao } as const;
 }
 
 export async function registrarPesagem(dados: DadosPesagem): Promise<ResultadoPesagem> {
   const r = await coletaDoAgente(dados.coletaId);
   if ("erro" in r) return { ok: false, erros: [r.erro!] };
-  const { agente, coleta } = r;
+  const { agente, estado, coleta, solicitacao } = r;
 
-  const lista = await materiais();
-  const nomeDe = (id: string) => lista.find((m) => m.id === id)?.nome ?? "material";
+  const nomeDe = (id: string) => MATERIAIS.find((m) => m.id === id)?.nome ?? "material";
+  if (dados.pesos.some((p) => !MATERIAIS.some((m) => m.id === p.materialId))) {
+    return { ok: false, erros: ["Material desconhecido."] };
+  }
 
   // RN07: peso > 0; acima de 500 kg precisa de confirmação.
   const v = validarPesos(dados.pesos.map((p) => ({ material: nomeDe(p.materialId), pesoKg: p.pesoKg })));
@@ -270,7 +239,7 @@ export async function registrarPesagem(dados: DadosPesagem): Promise<ResultadoPe
   // RN06: confere se a coleta realizada terá todos os dados obrigatórios.
   if (
     !coletaRealizadaCompleta({
-      geradorId: coleta.solicitacao.gerador_id,
+      geradorId: solicitacao.gerador_id,
       agenteId: agente.id,
       dataHora,
       pesagens: dados.pesos,
@@ -284,65 +253,39 @@ export async function registrarPesagem(dados: DadosPesagem): Promise<ResultadoPe
   // até a cooperativa registrar o destino (UC06, fora do protótipo).
   const lotes: { numero: number; material: string; antes: number; depois: number; status: string }[] = [];
   for (const p of dados.pesos) {
-    let lote = verificar(
-      await db()
-        .from("lote")
-        .select("id, numero, peso_total_kg")
-        .eq("material_id", p.materialId)
-        .in("status", ["aberto", "disponivel"])
-        .order("numero")
-        .limit(1)
-        .maybeSingle(),
-    ) as { id: string; numero: number; peso_total_kg: number } | null;
+    let lote = estado.lotes.find((l) => l.material_id === p.materialId && l.status !== "destinado");
     if (!lote) {
-      lote = verificar(
-        await db()
-          .from("lote")
-          .insert({ material_id: p.materialId })
-          .select("id, numero, peso_total_kg")
-          .single(),
-      ) as { id: string; numero: number; peso_total_kg: number };
-    }
-    const antes = Number(lote.peso_total_kg);
-    const novo = somarAoLote(antes, p.pesoKg);
-    verificar(
-      await db()
-        .from("lote")
-        .update({ peso_total_kg: novo.pesoTotalKg, status: novo.status })
-        .eq("id", lote.id),
-    );
-    verificar(
-      await db().from("pesagem").insert({
-        coleta_id: coleta.id,
+      lote = {
+        id: novoId(estado, "l").id,
+        numero: Math.max(0, ...estado.lotes.map((l) => l.numero)) + 1,
         material_id: p.materialId,
-        lote_id: lote.id,
-        peso_kg: p.pesoKg,
-        data_hora: dataHora,
-      }),
-    );
-    lotes.push({
-      numero: lote.numero,
-      material: nomeDe(p.materialId),
-      antes,
-      depois: novo.pesoTotalKg,
-      status: novo.status,
+        peso_total_kg: 0,
+        status: "aberto",
+      };
+      estado.lotes.push(lote);
+    }
+    const antes = lote.peso_total_kg;
+    const novo = somarAoLote(antes, p.pesoKg);
+    lote.peso_total_kg = novo.pesoTotalKg;
+    lote.status = novo.status;
+    estado.pesagens.push({
+      coleta_id: coleta.id,
+      material_id: p.materialId,
+      lote_id: lote.id,
+      peso_kg: p.pesoKg,
+      data_hora: dataHora,
     });
+    lotes.push({ numero: lote.numero, material: nomeDe(p.materialId), antes, depois: novo.pesoTotalKg, status: novo.status });
   }
 
-  verificar(
-    await db()
-      .from("coleta")
-      .update({ status: STATUS.REALIZADA, rejeito_kg: dados.rejeitoKg, realizada_em: dataHora })
-      .eq("id", coleta.id),
-  );
-  verificar(
-    await db()
-      .from("solicitacao_coleta")
-      .update({ status: STATUS.REALIZADA })
-      .eq("id", coleta.solicitacao_id),
-  );
-
-  revalidatePath("/", "layout");
+  coleta.status = STATUS.REALIZADA;
+  coleta.rejeito_kg = dados.rejeitoKg;
+  coleta.realizada_em = dataHora;
+  solicitacao.status = STATUS.REALIZADA;
+  await salvarEstado(estado);
+  // Sem revalidatePath aqui: recarregar a página agora trocaria a tela de
+  // confirmação (ex.: pelo aviso da RN04). As páginas são dinâmicas e
+  // buscam os dados novos quando o usuário navega.
   return { ok: true, lotes };
 }
 
@@ -351,19 +294,10 @@ export async function marcarNaoRealizada(coletaId: string, motivo: string) {
   if (!motivo) return { ok: false as const, erros: ["Escolha o motivo."] };
   const r = await coletaDoAgente(coletaId);
   if ("erro" in r) return { ok: false as const, erros: [r.erro!] };
-  verificar(
-    await db()
-      .from("coleta")
-      .update({ status: STATUS.NAO_REALIZADA, motivo_nao_realizada: motivo })
-      .eq("id", coletaId),
-  );
-  verificar(
-    await db()
-      .from("solicitacao_coleta")
-      .update({ status: STATUS.SOLICITADA })
-      .eq("id", r.coleta.solicitacao_id),
-  );
-  revalidatePath("/", "layout");
+  r.coleta.status = STATUS.NAO_REALIZADA;
+  r.coleta.motivo_nao_realizada = motivo;
+  r.solicitacao.status = STATUS.SOLICITADA;
+  await salvarEstado(r.estado);
   return { ok: true as const };
 }
 

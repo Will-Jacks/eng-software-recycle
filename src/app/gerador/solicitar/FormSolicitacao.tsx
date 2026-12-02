@@ -2,6 +2,7 @@
 // Formulário do UC01 em 3 etapas: preencher → resumo → confirmado.
 // As validações rodam aqui para dar retorno rápido e de novo no servidor (acoes.ts).
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { solicitarColeta, type ResultadoSolicitacao } from "@/app/acoes";
 import type { Endereco, Material } from "@/lib/dados";
@@ -32,10 +33,11 @@ export function FormSolicitacao({ materiais, endereco, enderecoNaArea, bairrosAt
   const [turno, setTurno] = useState<"manha" | "tarde">("manha");
   const [usarOutro, setUsarOutro] = useState(!enderecoNaArea);
   const [outro, setOutro] = useState({ logradouro: "", numero: "", cep: "", bairro: "" });
-  const [etapa, setEtapa] = useState<"preencher" | "resumo" | "enviado">("preencher");
+  const [etapa, setEtapa] = useState<"preencher" | "resumo">("preencher");
   const [erros, setErros] = useState<string[]>([]);
   const [resultado, setResultado] = useState<ResultadoSolicitacao | null>(null);
   const [enviando, iniciar] = useTransition();
+  const router = useRouter();
 
   const itens = Object.entries(sacos).map(([materialId, q]) => ({ materialId, sacos: q }));
   const { total, grandeVolume } = validarSacos(itens.map((i) => i.sacos));
@@ -80,31 +82,14 @@ export function FormSolicitacao({ materiais, endereco, enderecoNaArea, bairrosAt
         outroEndereco: usarOutro ? outro : null,
       });
       setResultado(r);
-      if (r.ok) setEtapa("enviado");
+      // Passo 7: mostra o número gerado em "Minhas coletas". A confirmação fica
+      // numa página do servidor porque o Next recarrega a página após a ação.
+      if (r.ok) router.push(`/gerador?nova=${r.numero}${r.grandeVolume ? "&gv=1" : ""}`);
       else {
         setErros(r.erros);
         setEtapa("preencher");
       }
     });
-  }
-
-  // ---------------------------------------------------------- etapa 3: confirmado
-  if (etapa === "enviado" && resultado?.ok) {
-    return (
-      <div className="space-y-4">
-        <div className="cartao space-y-2 text-center">
-          <p className="text-sm text-cinza-musgo">Solicitação registrada</p>
-          <p className="font-titulo text-5xl font-bold text-musgo">nº {resultado.numero}</p>
-          <p className="text-sm">Status: Solicitada. A cooperativa vai agendar a coleta.</p>
-          {resultado.grandeVolume && (
-            <Alerta tipo="aviso">Grande volume: a cooperativa vai confirmar a viabilidade.</Alerta>
-          )}
-        </div>
-        <Link href="/gerador" className="btn-primario w-full">
-          Ver minhas coletas
-        </Link>
-      </div>
-    );
   }
 
   const enderecoTexto = usarOutro
