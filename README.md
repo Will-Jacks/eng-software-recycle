@@ -65,4 +65,4 @@ tests/regras.test.ts       # um teste para cada regra
 ## Links
 
 - Repositório: https://github.com/Will-Jacks/eng-software-recycle
-- Protótipo publicado: *a preencher após o deploy*
+- Protótipo publicado: https://eng-software-recycle.vercel.app
