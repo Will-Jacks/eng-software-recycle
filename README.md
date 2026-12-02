@@ -12,21 +12,19 @@ Para ligar os dois, existe também um **agendamento mínimo** feito pela Coopera
 ## Stack
 
 - [Next.js](https://nextjs.org) (React + servidor Node.js) com TypeScript e Tailwind CSS
-- [Supabase](https://supabase.com) (PostgreSQL) como banco de dados
+- **Sem banco de dados nesta versão:** os dados são mocks (`src/lib/mock.ts`). O que muda durante a demonstração fica num cookie do navegador. Cada navegador tem seus próprios dados, e eles somem ao fechar o navegador.
+- O modelo de dados real (PostgreSQL/Supabase) está documentado em `supabase/schema.sql` e `supabase/seed.sql`, para uma versão futura com banco.
 - Testes das regras de negócio com o executor nativo do Node (`node:test`)
 
 ## Como rodar
-
-1. Crie um projeto no Supabase.
-2. No **SQL Editor** do Supabase, rode `supabase/schema.sql` e depois `supabase/seed.sql`.
-3. Copie `.env.example` para `.env.local` e preencha `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY`. Os dois ficam em *Project Settings → API*.
-4. Instale as dependências e rode:
 
 ```bash
 npm install
 npm run dev     # http://localhost:3000
 npm test        # testes das regras de negócio (RN01–RN09)
 ```
+
+Não precisa de variáveis de ambiente.
 
 ## Roteiro de demonstração
 
@@ -45,22 +43,22 @@ Casos para mostrar as regras:
 | RN14 – sem internet (simulado) | Marcar “Simular sem internet” antes de confirmar a pesagem |
 | Coleta não realizada | “Não consegui fazer esta coleta” na tela de pesagem |
 
-O botão **Reiniciar dados de demonstração** (na tela inicial, sem usuário escolhido) recria o seed com a data de hoje.
+Para recomeçar, escolha **Entrar como…** (sem usuário) e toque em **Reiniciar dados de demonstração**. O seed é recriado com a data de hoje.
 
 ## Estrutura
 
 ```
 src/
 ├── lib/regras.ts          # regras de negócio (RN01–RN09) como funções puras
-├── lib/dados.ts           # leituras do banco
-├── lib/supabase.ts        # cliente Supabase (só no servidor)
+├── lib/mock.ts            # dados de demonstração (cadastros fixos + estado no cookie)
+├── lib/dados.ts           # leituras (monta os objetos como um JOIN faria)
 ├── lib/offline.ts         # simulação da pesagem sem internet (RN14)
 ├── app/acoes.ts           # Server Actions: gravações, sempre validadas por regras.ts
 ├── app/gerador/           # T1 – Minhas coletas + UC01
 ├── app/cooperativa/       # agendamento mínimo
 └── app/agente/            # coletas do dia + UC05
-supabase/schema.sql        # tabelas (baseadas no diagrama de classes)
-supabase/seed.sql          # dados de demonstração + função resetar_demo()
+supabase/schema.sql        # modelo do banco real (documentação, não usado agora)
+supabase/seed.sql          # seed equivalente em SQL
 tests/regras.test.ts       # um teste para cada regra
 ```
 
