@@ -1,6 +1,6 @@
 // RN14 simulada: pesagens feitas "sem internet" ficam no localStorage do aparelho
 // com o horário do registro, até o agente tocar em "Enviar agora".
-// Não é sincronização offline de verdade (o CLAUDE.md pede só a simulação).
+// Não é sincronização offline de verdade (no protótipo basta simular).
 import type { DadosPesagem } from "@/app/acoes";
 
 const CHAVE = "ciclo_pesagens_pendentes";
